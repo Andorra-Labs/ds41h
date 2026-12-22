@@ -566,6 +566,7 @@ struct TGraphPlan {
   std::vector<at::Tensor> keep[W];
 };
 std::unordered_map<std::string, std::unique_ptr<TGraphPlan>> g_tgraphs;
+std::vector<std::unique_ptr<at::cuda::CUDAGraph>> g_tgraph_retired;  // never destroy failed/partial graphs (torch 2.13 cuBLAS workspace safety)
 at::cuda::MempoolId_t g_tgraph_pool[W] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};
 constexpr size_t kMaxTGraphs = 16;
 
@@ -821,13 +822,14 @@ static int span_pool(const FprProgEntry* const* progs, const int64_t* n, int* rc
           s.is_graph = true; s.lo = cur; s.hi = n[0];
           tp->segs.push_back(std::move(s));
         }
-        // Sync all 4 streams once before capture so GPUs are 100% idle during capture
+        // Sync all 4 devices once before capture so both main and side streams are 100% idle during capture
         bool sync_ok = true;
         for (int r = 0; r < W; ++r) {
-          if (cudaSetDevice(g_rank[r].dev) != cudaSuccess || cudaStreamSynchronize(g_rank[r].main) != cudaSuccess) {
+          if (cudaSetDevice(g_rank[r].dev) != cudaSuccess || cudaDeviceSynchronize() != cudaSuccess) {
             sync_ok = false;
             break;
           }
+          g_rank[r].pending = false;
         }
         bool cap_ok = sync_ok;
         if (cap_ok) {
@@ -854,7 +856,17 @@ static int span_pool(const FprProgEntry* const* progs, const int64_t* n, int* rc
           tp->state = -1;
           std::fprintf(stderr, "driver: T-span CUDA graph capture failed (%s/%s/%s/%s), falling back to eager\n",
                        g_rank[0].err.c_str(), g_rank[1].err.c_str(), g_rank[2].err.c_str(), g_rank[3].err.c_str());
-          for (int r = 0; r < W; ++r) g_rank[r].err.clear();
+          // Retire any partially captured graphs without destroying them, and clear stale pending flags from aborted capture.
+          for (auto& seg : tp->segs) {
+            for (int r = 0; r < W; ++r) {
+              if (seg.g[r]) g_tgraph_retired.push_back(std::move(seg.g[r]));
+            }
+          }
+          tp->segs.clear();
+          for (int r = 0; r < W; ++r) {
+            g_rank[r].err.clear();
+            g_rank[r].pending = false;
+          }
         }
       } else if (tp->state == 2) {
         use_tplan = tp;

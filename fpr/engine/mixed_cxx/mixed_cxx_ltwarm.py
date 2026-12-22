@@ -270,14 +270,36 @@ def _setup(drv) -> None:
         print(f"mixed_cxx_ltwarm: FPR_LT_DUMP={DUMP} every {DUMP_EVERY} mixed steps: {[e for e, _ in _DUMPS]}", flush=True)
     if not ON:
         return
-    if not FILES:
-        print("mixed_cxx_ltwarm: FPR_LT_WARM_FILES unset: no warm list (record one with FPR_LT_DUMP)", flush=True)
-        return
     try:
         import agrs_engine as AGE
     except ImportError:
         AGE = None
     W = len(E.devs)
+    if not FILES:
+        # Still seal warm_done per device and pre-allocate per-stream cuBLASLt workspaces when not recording,
+        # so live 4-GPU serving never runs lazy build_plan() / at::equal() host syncs mid-collective.
+        if not DUMP and os.environ.get("FPR_LT_RECORD_ONLY", "0") != "1":
+            for entry, lib in libs:
+                fn = getattr(lib, entry, None)
+                if fn is None:
+                    continue
+                fn.argtypes = [C.c_int, C.POINTER(Shape), C.c_int, C.POINTER(C.c_void_p), C.c_int]
+                fn.restype = C.c_int
+                for r, d in enumerate(E.devs):
+                    ss = [E.streams[r]]
+                    if getattr(E, "side", None) is not None:
+                        ss.append(E.side[r])
+                    if AGE is not None:
+                        ss.extend(AGE._cstreams(E, r))
+                    sp = (C.c_void_p * len(ss))(*[C.c_void_p(x.cuda_stream) for x in ss])
+                    dev = torch.device(d).index
+                    with torch.cuda.device(dev), torch.cuda.stream(E.streams[r]):
+                        fn(dev, None, 0, sp, len(ss))
+                        torch.cuda.synchronize(dev)
+            print("mixed_cxx_ltwarm: FPR_LT_WARM_FILES unset: sealed warm_done + stream workspaces (no mid-collective lazy LT sync)", flush=True)
+        else:
+            print("mixed_cxx_ltwarm: FPR_LT_WARM_FILES unset: no warm list (record one with FPR_LT_DUMP)", flush=True)
+        return
     ms = m_set(E, W)
     t0 = time.perf_counter()
     for entry, lib in libs:
