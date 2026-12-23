@@ -128,14 +128,17 @@ def stock_cos_sin(ratio: int, dev, max_pos: int) -> torch.Tensor:
     inv_extra = 1.0 / pos_freqs
     inv_inter = 1.0 / (factor * pos_freqs)
 
-    def corr_dim(rot):
-        return (dim * math.log(orig / (rot * 2 * math.pi))) / (2 * math.log(base))
-    low, high = max(math.floor(corr_dim(32)), 0), min(math.ceil(corr_dim(1)), dim - 1)
-    if low == high:
-        high += 0.001
-    ramp = torch.clamp((torch.arange(dim // 2, dtype=torch.float, device=dev) - low) / (high - low), 0, 1)
-    mask = 1 - ramp
-    inv_freq = inv_inter * (1 - mask) + inv_extra * mask
+    if ratio:
+        def corr_dim(rot):
+            return (dim * math.log(orig / (rot * 2 * math.pi))) / (2 * math.log(base))
+        low, high = max(math.floor(corr_dim(32)), 0), min(math.ceil(corr_dim(1)), dim - 1)
+        if low == high:
+            high += 0.001
+        ramp = torch.clamp((torch.arange(dim // 2, dtype=torch.float, device=dev) - low) / (high - low), 0, 1)
+        mask = 1 - ramp
+        inv_freq = inv_inter * (1 - mask) + inv_extra * mask
+    else:
+        inv_freq = inv_extra
     t = torch.arange(int(orig * factor) if ratio else max_pos, device=dev, dtype=torch.float32)
     freqs = torch.einsum("i,j -> ij", t, inv_freq)
     return torch.cat((freqs.cos() * 1.0, freqs.sin() * 1.0), dim=-1).contiguous()

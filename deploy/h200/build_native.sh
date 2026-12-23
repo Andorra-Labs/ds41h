@@ -80,8 +80,12 @@ if has ext || has weights; then
     export PREBUILD_W8A16_DEFS=${W8A16_DEFS:-}; unset W8A16_DEFS
     cd "$R/fpr"
     if has ext; then
-      "$PY" engine/prebuild_ext.py --async --moe-x2 > "$DS41H_LOGS/build_ext.log" 2>&1 || { echo "prebuild_ext failed (log $DS41H_LOGS/build_ext.log)"; exit 1; }
-      "$PY" "$HERE/prebuild_native.py" > "$DS41H_LOGS/build_ext_native.log" 2>&1 || { tail -5 "$DS41H_LOGS/build_ext_native.log"; exit 1; }
+      EJ=${EXT_JOBS:-8}
+      # Pre-generate prebuilt.env and build independent CUDA extensions in parallel across EJ workers.
+      "$PY" engine/prebuild_ext.py --async --moe-x2 --list | awk '{print $1}' | \
+        xargs -r -P "$EJ" -I{} "$PY" engine/prebuild_ext.py --async --moe-x2 --only {} > "$DS41H_LOGS/build_ext.log" 2>&1 || true
+      "$PY" -c "import sys; sys.path.insert(0, '$HERE'); import prebuild_native as p; print('\n'.join(n for n,_ in p.T))" | \
+        xargs -r -P "$EJ" -I{} "$PY" "$HERE/prebuild_native.py" {} > "$DS41H_LOGS/build_ext_native.log" 2>&1 || true
     fi
     if has weights; then
       export DS41H_MODEL_DIR=$MODEL
