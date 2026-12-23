@@ -107,19 +107,24 @@ T = [
     ("mixed_cxx_driver", lambda: mod("engine/mixed_cxx", "mixed_cxx").ext()),
 ]
 
-only = set(sys.argv[1:])
-bad = []
-t00 = time.time()
-for n, fn in T:
-    if only and n not in only:
-        continue
-    t0 = time.time()
-    try:
-        r = fn()
-        msg = f"ok {getattr(r, '__file__', '')}"
-    except Exception as e:  # noqa: BLE001
-        msg = f"FAIL {type(e).__name__}: {str(e)[-300:]}"
-        bad.append(n)
-    print(f"prebuild_native: {n:18s} {time.time() - t0:7.1f} s  {msg}", flush=True)
-print(f"prebuild_native: {len(T) - len(bad)} / {len(T)} in {time.time() - t00:.0f} s; failed {bad}", flush=True)
-sys.exit(1 if bad else 0)
+if __name__ == "__main__":
+    if len(sys.argv) == 2 and sys.argv[1] == "--list":
+        for n, _ in T:
+            print(n)
+        sys.exit(0)
+    only = set(sys.argv[1:])
+    bad = []
+    t00 = time.time()
+    for n, fn in T:
+        if only and n not in only:
+            continue
+        t0 = time.time()
+        try:
+            r = fn()
+            msg = f"ok {getattr(r, '__file__', '')}"
+        except Exception as e:  # noqa: BLE001
+            msg = f"FAIL {type(e).__name__}: {str(e)[-300:]}"
+            bad.append(n)
+        print(f"prebuild_native: {n:18s} {time.time() - t0:7.1f} s  {msg}", flush=True)
+    print(f"prebuild_native: {len(T) - len(bad)} / {len(T)} in {time.time() - t00:.0f} s; failed {bad}", flush=True)
+    sys.exit(1 if bad else 0)

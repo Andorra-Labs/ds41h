@@ -166,7 +166,7 @@ def cached(key, build, device=None, verbose=True, mmap=False):
     else:
         obj = _map(build(), lambda t: t.detach().cpu())
         os.makedirs(ROOT, exist_ok=True)
-        tmp = f"{p}.tmp{os.getpid()}"
+        tmp = f"{p}.tmp{os.getpid()}.{threading.get_ident()}"
         torch.save(obj, tmp)
         os.replace(tmp, p)
         how = "built"
